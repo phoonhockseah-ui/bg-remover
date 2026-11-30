@@ -1,0 +1,7 @@
+flask
+torch
+torchvision
+transformers<4.50
+pillow
+scikit-image
+rembg[cpu]
