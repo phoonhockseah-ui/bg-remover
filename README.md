@@ -14,3 +14,8 @@ Notes
 - Images stay on your computer.
 - If one model fails, the page shows the error and you can switch to another.
 - Replace [YOUR BRAND] and [YOUR TERMS OF SERVICE] in index.html.
+
+## Licenses
+The Recommended model (BRIA RMBG-1.4) is free for non-commercial use only.
+Commercial use needs an agreement with BRIA. Portrait and General use the
+open-source rembg models. Check each license before commercial use.
