@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio – Background Remover</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23f29a72'/%3E%3Ccircle cx='14' cy='11' r='4' fill='%23111214'/%3E%3Cpath d='M6 24c0-5 3.5-7.5 8-7.5s8 2.5 8 7.5z' fill='%23111214'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#111214">
+<style>
+:root{--bg:#111214;--card:#191b1f;--line:#2a2d33;--tx:#f3efe9;--mu:#9a9fa8;--ac:#f29a72}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;gap:16px;align-items:center;padding:16px 24px;border-bottom:1px solid var(--line)}
+header a{color:var(--ac);text-decoration:none}
+main{max-width:960px;margin:0 auto;padding:24px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+button,.btn,select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 14px;cursor:pointer}
+button.on,.btn.pri,button.pri{background:var(--ac);color:#111214;border-color:var(--ac);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.card label{display:flex;gap:6px;align-items:center;color:var(--mu)}
+#st{color:var(--mu);flex-basis:100%}
+.chk{background:repeating-conic-gradient(#2a2d33 0 25%,#202328 0 50%) 0 0/16px 16px;border-radius:10px}
+#out{max-width:100%;max-height:520px;display:block;margin:0 auto}
+#thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;width:100%}
+#thumbs canvas{width:100%;height:120px;object-fit:contain}
+input[type=color]{width:38px;height:34px;padding:0;border:0;background:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><a href="./">← Background remover</a><b>Studio</b></header>
+<main>
+<nav id="tabs">
+  <button data-t="batch" class="on">Batch</button><button data-t="passport">Passport / ID</button>
+  <button data-t="product">Product</button><button data-t="sticker">Sticker / Avatar</button>
+</nav>
+<div class="card">
+  <label class="btn pri">Choose photo(s)<input id="f" type="file" accept="image/*" multiple hidden></label>
+  <select id="model"><option value="recommended">Recommended (BRIA, non-commercial)</option><option value="portrait">Portrait (MODNet)</option></select>
+  <span id="st">Pick a photo to start. Photos stay in your browser. Tools other than Batch use the first photo.</span>
+</div>
+
+<section data-p="batch" class="card">
+  <label>Background <select id="bb"><option value="">Transparent</option><option value="#ffffff">White</option><option value="#000000">Black</option></select></label>
+  <button id="zip" class="pri">Download ZIP</button>
+  <div id="thumbs"></div>
+</section>
+<section data-p="passport" class="card" hidden>
+  <label>Size <select id="ps"><option value="35x45">35 × 45 mm</option><option value="51x51">2 × 2 in</option><option value="33x48">33 × 48 mm</option></select></label>
+  <label>Background <input id="pc" type="color" value="#ffffff"></label>
+  <button id="p1" class="pri">Download photo</button><button id="p2">Download 4×6 in sheet</button>
+</section>
+<section data-p="product" class="card" hidden>
+  <label>Format <select id="rt"><option value="1080x1080">Square 1:1</option><option value="1080x1350">Portrait 4:5</option><option value="1080x1920">Story 9:16</option></select></label>
+  <label>Background <input id="pb" type="color" value="#f4f1ec"></label>
+  <label><input id="sh" type="checkbox" checked> Soft shadow</label>
+  <button id="d3" class="pri">Download</button>
+</section>
+<section data-p="sticker" class="card" hidden>
+  <label>Outline <input id="ow" type="range" min="2" max="40" value="14"></label>
+  <label>Colour <input id="oc" type="color" value="#ffffff"></label>
+  <label><input id="circ" type="checkbox"> Circle avatar</label>
+  <label>Avatar background <input id="ac" type="color" value="#f29a72"></label>
+  <button id="d4" class="pri">Download</button>
+</section>
+<div id="prev" class="chk" hidden><canvas id="out"></canvas></div>
+</main>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const mk = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+const TF = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2';
+const CFG = {
+  recommended: { id: 'briaai/RMBG-1.4', model: { config: { model_type: 'custom' } },
+    proc: { config: { do_normalize: true, do_pad: false, do_rescale: true, do_resize: true, image_mean: [.5, .5, .5],
+      image_std: [1, 1, 1], feature_extractor_type: 'ImageFeatureExtractor', resample: 2,
+      rescale_factor: 0.00392156862745098, size: { width: 1024, height: 1024 } } } },
+  portrait: { id: 'Xenova/modnet', model: {}, proc: {} }
+};
+const cache = {}; let noGpu = false;
+function load(name) {
+  return cache[name] ??= import(TF).then(async tf => {
+    const c = CFG[name];
+    const opts = d => ({ progress_callback: p => { if (p.status === 'progress' && p.total > 5e6) $('st').textContent = 'Downloading the AI model (first time only)… ' + Math.round(p.progress) + '%'; }, dtype: 'fp32', ...c.model, ...d });
+    let m;
+    if (navigator.gpu && !noGpu) { try { m = await tf.AutoModel.from_pretrained(c.id, opts({ device: 'webgpu' })); } catch {} }
+    m ??= await tf.AutoModel.from_pretrained(c.id, opts({}));
+    return { tf, m, p: await tf.AutoProcessor.from_pretrained(c.id, c.proc) };
+  }).catch(e => { delete cache[name]; throw e; });
+}
+async function cutout(file, name) {
+  const { tf, m, p } = await load(name);
+  try {
+    const img = await tf.RawImage.fromBlob(file);
+    const { pixel_values } = await p(img);
+    const { output } = await m({ input: pixel_values });
+    const mask = await tf.RawImage.fromTensor(output[0].mul(255).to('uint8')).resize(img.width, img.height);
+    const c = mk(img.width, img.height), x = c.getContext('2d');
+    x.drawImage(await createImageBitmap(file), 0, 0, c.width, c.height);
+    const d = x.getImageData(0, 0, c.width, c.height);
+    for (let i = 0; i < mask.data.length; i++) d.data[i * 4 + 3] = mask.data[i];
+    x.putImageData(d, 0, 0);
+    return c;
+  } catch (e) {
+    if (navigator.gpu && !noGpu) { noGpu = true; delete cache[name]; return cutout(file, name); }
+    throw e;
+  }
+}
+function bbox(c) {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++)
+    if (d[(y * c.width + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 > x0 ? { x0, y0, x1, y1 } : { x0: 0, y0: 0, x1: c.width, y1: c.height };
+}
+function passport(cv) {
+  const [w, h] = $('ps').value.split('x').map(Number), W = Math.round(w * 11.811), H = Math.round(h * 11.811);
+  const b = bbox(cv), ch = (b.y1 - b.y0) * 1.1, s = H / ch, cx = (b.x0 + b.x1) / 2, top = b.y0 - ch * .08;
+  const o = mk(W, H), x = o.getContext('2d');
+  x.fillStyle = $('pc').value; x.fillRect(0, 0, W, H);
+  x.drawImage(cv, cx - W / s / 2, top, W / s, ch, 0, 0, W, H);
+  return o;
+}
+function sheet(o) {
+  const S = mk(1800, 1200), x = S.getContext('2d'), g = 24;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 1800, 1200);
+  const cols = Math.max(1, Math.floor((1800 - g) / (o.width + g))), rows = Math.max(1, Math.floor((1200 - g) / (o.height + g)));
+  const ox = (1800 - (cols * (o.width + g) - g)) / 2, oy = (1200 - (rows * (o.height + g) - g)) / 2;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) x.drawImage(o, ox + c * (o.width + g), oy + r * (o.height + g));
+  return S;
+}
+function product(cv) {
+  const [w, h] = $('rt').value.split('x').map(Number), o = mk(w, h), x = o.getContext('2d');
+  x.fillStyle = $('pb').value; x.fillRect(0, 0, w, h);
+  const b = bbox(cv), bw = b.x1 - b.x0, bh = b.y1 - b.y0, s = Math.min(w * .8 / bw, h * .8 / bh), dw = bw * s, dh = bh * s;
+  if ($('sh').checked) { x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = w * .03; x.shadowOffsetY = w * .015; }
+  x.drawImage(cv, b.x0, b.y0, bw, bh, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  return o;
+}
+function sticker(cv) {
+  const b = bbox(cv), bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+  if ($('circ').checked) {
+    const S = Math.round(Math.max(bw, bh) * 1.15), a = mk(S, S), y = a.getContext('2d');
+    y.fillStyle = $('ac').value; y.beginPath(); y.arc(S / 2, S / 2, S / 2, 0, 6.2832); y.fill(); y.clip();
+    const s = S * .9 / Math.max(bw, bh);
+    y.drawImage(cv, b.x0, b.y0, bw, bh, (S - bw * s) / 2, S - bh * s, bw * s, bh * s);
+    return a;
+  }
+  const r = +$('ow').value, pad = r + 4, W = bw + pad * 2, H = bh + pad * 2;
+  const sil = mk(W, H), sx = sil.getContext('2d');
+  sx.drawImage(cv, b.x0, b.y0, bw, bh, pad, pad, bw, bh);
+  sx.globalCompositeOperation = 'source-in'; sx.fillStyle = $('oc').value; sx.fillRect(0, 0, W, H);
+  const o = mk(W, H), x = o.getContext('2d');
+  for (let a = 0; a < 48; a++) x.drawImage(sil, Math.cos(a / 48 * 6.2832) * r, Math.sin(a / 48 * 6.2832) * r);
+  x.drawImage(cv, b.x0, b.y0, bw, bh, pad, pad, bw, bh);
+  return o;
+}
+const dl = (c, name) => c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }, 'image/png');
+
+let tab = 'batch', cuts = [];
+const RENDER = { passport, product, sticker };
+function show() {
+  document.querySelectorAll('[data-p]').forEach(s => s.hidden = s.dataset.p !== tab);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
+  $('prev').hidden = tab === 'batch' || !cuts.length;
+  if (tab !== 'batch' && cuts.length) { const r = RENDER[tab](cuts[0].c); $('out').width = r.width; $('out').height = r.height; $('out').getContext('2d').drawImage(r, 0, 0); }
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; show(); });
+document.querySelectorAll('section input, section select').forEach(i => i.addEventListener('input', show));
+
+$('f').onchange = async e => {
+  const files = [...e.target.files]; if (!files.length) return;
+  cuts = []; $('thumbs').innerHTML = '';
+  try {
+    for (let i = 0; i < files.length; i++) {
+      $('st').textContent = `Removing background ${i + 1} of ${files.length}…`;
+      const c = await cutout(files[i], $('model').value);
+      cuts.push({ c, name: files[i].name.replace(/\.[^.]+$/, '') });
+      const t = mk(240, 240), s = Math.min(240 / c.width, 240 / c.height), x = t.getContext('2d');
+      x.drawImage(c, 0, 0, c.width * s, c.height * s); t.className = 'chk'; $('thumbs').append(t);
+    }
+    $('st').textContent = `Done: ${cuts.length} photo(s) ready.`; show();
+  } catch (err) { $('st').textContent = 'Something went wrong: ' + err.message; }
+};
+$('zip').onclick = async () => {
+  if (!cuts.length) return;
+  $('st').textContent = 'Building ZIP…';
+  const { default: JSZip } = await import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm');
+  const z = new JSZip(), bg = $('bb').value;
+  for (const { c, name } of cuts) {
+    const o = mk(c.width, c.height), x = o.getContext('2d');
+    if (bg) { x.fillStyle = bg; x.fillRect(0, 0, o.width, o.height); }
+    x.drawImage(c, 0, 0);
+    z.file(name + '-nobg.png', await new Promise(r => o.toBlob(r, 'image/png')));
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(await z.generateAsync({ type: 'blob' })); a.download = 'backgrounds-removed.zip'; a.click();
+  $('st').textContent = 'ZIP downloaded.';
+};
+$('p1').onclick = () => cuts[0] && dl(passport(cuts[0].c), cuts[0].name + '-passport.png');
+$('p2').onclick = () => cuts[0] && dl(sheet(passport(cuts[0].c)), cuts[0].name + '-passport-sheet.png');
+$('d3').onclick = () => cuts[0] && dl(product(cuts[0].c), cuts[0].name + '-product.png');
+$('d4').onclick = () => cuts[0] && dl(sticker(cuts[0].c), cuts[0].name + '-sticker.png');
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
